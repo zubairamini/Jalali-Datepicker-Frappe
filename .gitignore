@@ -1,0 +1,7 @@
+
+# Python generated files
+__pycache__/
+*.py[cod]
+
+# Frappe generated assets
+islamic_calendar/public/dist/
