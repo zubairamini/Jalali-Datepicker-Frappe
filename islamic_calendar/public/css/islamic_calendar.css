@@ -23,9 +23,6 @@
     vertical-align: middle;
     font-weight: 900;
 }
-.islamic_date-conversion{
-    font-size: 14px;
-}
 [dir="ltr"] .isd_switch_btn {
     left: auto !important;
     right: 4px !important;
@@ -38,3 +35,52 @@
     content: "\00a0";
     padding-right: 5px;
 }*/
+
+/* Inline dates use the native field's height, including only_input filters. */
+.shamsi-pair {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 100%;
+    white-space: nowrap;
+    vertical-align: middle;
+    font-variant-numeric: tabular-nums;
+}
+.shamsi-pair > :first-child {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+.shamsi-secondary {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: .4em;
+    color: var(--text-muted, #627386);
+    font-size: .88em;
+    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.shamsi-host {
+    position: relative;
+}
+.shamsi-overlay {
+    position: absolute;
+    inset: 0 26px 0 10px;
+    display: flex;
+    align-items: center;
+    color: var(--text-color, inherit);
+    pointer-events: none;
+    overflow: hidden;
+}
+[dir="rtl"] .shamsi-overlay {
+    inset: 0 10px 0 26px;
+}
+.shamsi-host input.shamsi-covered:not(:focus) {
+    color: transparent !important;
+    -webkit-text-fill-color: transparent;
+}
+.shamsi-host input.shamsi-covered:focus ~ .shamsi-overlay {
+    display: none;
+}

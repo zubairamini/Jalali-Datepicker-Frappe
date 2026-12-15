@@ -1,9 +1,7 @@
 const TYPE_DATE = 'date';
 const TYPE_DATETIME = 'datetime';
 const ISM_DATE_FORMAT = frappe.boot['islamic_date_datepicker_format'] || 'mm-dd-yyyy';
-const ISM_DATE_FORMAT_USER = frappe.boot['islamic_date_format'] || 'mm-dd-yyyy';
 
-const datetime_str_to_user = frappe.datetime.str_to_user;
 const frappeDateFormatter = frappe.form.formatters.Date;
 const frappeDatetimeFormatter = frappe.form.formatters.Datetime;
 
@@ -38,32 +36,108 @@ function getParsedMoment(value) {
     }
     return moment(value);
 }
-function FormatFormDate(value) {
-    frappe.datetime.str_to_user = datetime_str_to_user;
-    const formatted = frappeDateFormatter(value);
-
-    if (!formatted) { return formatted; }
-
-    const date = frappe.datetime.str_to_obj(value);
-    const ism_date_formatted = ad2ism(moment(date), TYPE_DATE, ISM_DATE_FORMAT_USER);
-
-    return formatted + '<br />' + ism_date_formatted;
+// Display only. Keep Frappe's input values and picker formats for editing and parsing.
+function dateParts(value, type) {
+    if (!value || (typeof value === 'string' && !value.trim())) return;
+    const timed = type === TYPE_DATETIME;
+    const local = timed ? moment(frappe.datetime.convert_to_user_tz(value)) : getParsedMoment(value);
+    if (!local.isValid()) return;
+    const shamsi = ad2ism(local, type, 'yyyy/mm/dd');
+    if (!shamsi) return;
+    const time = timed ? ' ' + local.format(frappe.boot.sysdefaults.time_format || 'HH:mm:ss') : '';
+    return [shamsi + time, local.format('DD MMM YYYY')];
 }
 
-function FormatFormDatetime(value) {
-    frappe.datetime.str_to_user = datetime_str_to_user;
-    const formatted = frappeDatetimeFormatter(value);
-
-    if (!formatted) { return formatted; }
-
-    const date = frappe.datetime.str_to_obj(value);
-    const ism_date_formatted = ad2ism(moment(date), TYPE_DATETIME, ISM_DATE_FORMAT_USER);
-
-    return formatted + '<br />' + ism_date_formatted;
+function displayPair(parts, plain = false) {
+    const [primary, secondary] = parts;
+    const title = primary + ' · ' + secondary;
+    if (plain) return title;
+    const escape = frappe.utils.escape_html;
+    return '<span class="shamsi-pair" dir="ltr" title="' + escape(title) + '">' +
+        '<span>' + escape(primary) + '</span>' +
+        '<span class="shamsi-secondary"> · ' + escape(secondary) + '</span></span>';
 }
 
+function dualFormatter(original, type) {
+    return function(value, df, options) {
+        const formatted = original.apply(this, arguments);
+        if (!formatted) return formatted;
+        const parts = dateParts(value, type);
+        return parts ? displayPair(parts, options?.only_value) : formatted;
+    };
+}
+
+const FormatFormDate = dualFormatter(frappeDateFormatter, TYPE_DATE);
+const FormatFormDatetime = dualFormatter(frappeDatetimeFormatter, TYPE_DATETIME);
 frappe.form.formatters.Date = FormatFormDate;
 frappe.form.formatters.Datetime = FormatFormDatetime;
+
+function rangeParts(values) {
+    if (!Array.isArray(values) || values.length !== 2) return;
+    const start = dateParts(values[0], TYPE_DATE);
+    const end = dateParts(values[1], TYPE_DATE);
+    if (start && end) return start.map((v, i) => v + ' – ' + end[i]);
+}
+
+// The overlay never becomes the field value. Reveal the original editor on focus.
+function paintInput($input, parts) {
+    if (!$input?.length) return;
+    const $host = $input.parent();
+    let $layer = $host.children('.shamsi-overlay');
+    // Preserve any title supplied by the surrounding filter or page.
+    if ($input.attr('title') === $input.data('shamsiTitle') && $input.data('shamsiTitle')) {
+        $input.removeAttr('title').removeData('shamsiTitle');
+    }
+    if (!parts) {
+        $layer.remove();
+        $input.removeClass('shamsi-covered');
+        return;
+    }
+    if (!$layer.length) {
+        $host.addClass('shamsi-host');
+        $layer = $('<span class="shamsi-overlay"></span>').appendTo($host);
+    }
+    $input.addClass('shamsi-covered');
+    const title = parts.join(' · ');
+    if (!$input.attr('title')) $input.attr('title', title).data('shamsiTitle', title);
+    $layer.html(displayPair(parts));
+}
+
+function paintDate(control, value) {
+    const type = control.df.fieldtype === 'Datetime' ? TYPE_DATETIME : TYPE_DATE;
+    const parts = dateParts(value, type);
+    const $active = control.datepicker_ism ? control.$ismInput : control.$input;
+    control.$wrapper.find('input.shamsi-covered').removeClass('shamsi-covered');
+    paintInput($active, control.can_write() ? parts : null);
+}
+
+if (frappe.ui.form.ControlDateRange) {
+    const originalRange = frappe.form.formatters.DateRange;
+    frappe.form.formatters.DateRange = function(value, df, options) {
+        const parts = rangeParts(value);
+        return parts ? displayPair(parts, options?.only_value) : originalRange.apply(this, arguments);
+    };
+    frappe.ui.form.ControlDateRange = class extends frappe.ui.form.ControlDateRange {
+        set_input(...args) {
+            const result = super.set_input(...args);
+            paintInput(this.$input, rangeParts(this.value));
+            return result;
+        }
+    };
+}
+
+// Mobile filter sheets format Between directly instead of using DateRange.
+const filterGroup = frappe.ui.FilterGroup?.prototype;
+if (filterGroup?.get_sheet_value) {
+    const original = filterGroup.get_sheet_value;
+    filterGroup.get_sheet_value = function(filter) {
+        if (filter.field?.df?.fieldtype === 'DateRange' && filter.get_condition() === 'Between') {
+            const parts = rangeParts(filter.get_selected_value());
+            if (parts) return displayPair(parts, true);
+        }
+        return original.apply(this, arguments);
+    };
+}
 
 frappe.ui.form.ControlDate = class CustomControlDate extends frappe.ui.form.ControlDate {
     make_input() {
@@ -89,7 +163,6 @@ frappe.ui.form.ControlDate = class CustomControlDate extends frappe.ui.form.Cont
                         <div class="control-input"></div>
                         <span class="isd_switch_btn" title="Switch Calendar"></span>
                         <div class="control-value like-disabled-input" style="display: none;"></div>
-                        <div class="islamic_date-conversion small bold" style="padding-left: 8px;">&nbsp;</div>
                         <p class="help-box small text-muted"></p>
                     </div>
                 </div>
@@ -139,7 +212,8 @@ frappe.ui.form.ControlDate = class CustomControlDate extends frappe.ui.form.Cont
         if (!value) {
             return '&nbsp;';
         }
-        return this.format_for_input(value) || '&nbsp;';
+        const parts = dateParts(value, this.df.fieldtype === 'Datetime' ? TYPE_DATETIME : TYPE_DATE);
+        return parts ? displayPair(parts) : frappe.utils.escape_html(this.format_for_input(value) || '');
     }
     islamic_make_picker(){
         $(this.$ismInput).removeAttr('readonly');
@@ -190,33 +264,8 @@ frappe.ui.form.ControlDate = class CustomControlDate extends frappe.ui.form.Cont
         this.onISMDateSelect([cdate]);
         this.$ismInput.blur();
     }
-    _printDateConversion(){
-        let value = this.get_value();
-            let dateType;
-            if(this.df.fieldtype === 'Date') {
-                dateType = TYPE_DATE;
-            } else if (this.df.fieldtype === 'Datetime') {
-                dateType = TYPE_DATETIME;
-            }
-
-            if (!value) {
-                this.$wrapper.find('.islamic_date-conversion').html('&nbsp;');
-            } else if (!this.can_write()) {
-                const selectedDate = getParsedMoment(value);
-                this.$wrapper.find('.islamic_date-conversion').html(
-                    ad2ism(selectedDate, dateType, ISM_DATE_FORMAT_USER) || '&nbsp;'
-                );
-            } else {
-                if (this.datepicker_ism) {
-                    this.$wrapper.find('.islamic_date-conversion').html(this.format_for_input(value));
-                } else {
-                    const selectedDate = getParsedMoment(value);
-
-                    this.$wrapper.find('.islamic_date-conversion').html(
-                        ad2ism(selectedDate, dateType, ISM_DATE_FORMAT_USER)
-                    );
-                }
-            }
+    _printDateConversion() {
+        paintDate(this, this.get_value());
     }
     set_formatted_input(value) {
         const spset = super.set_formatted_input(value);
@@ -229,15 +278,11 @@ frappe.ui.form.ControlDate = class CustomControlDate extends frappe.ui.form.Cont
         if (!this.can_write()) {
             this._setReadOnlyDisplayValue();
         }
-        this._printDateConversion();
+        paintDate(this, value);
         return spset;
     }
     refresh() {
         super.refresh();
-        if (!this.can_write()) {
-            this._setReadOnlyDisplayValue();
-        }
-        this._printDateConversion();
         if (!this.can_write()) {
             this._setReadOnlyDisplayValue();
         }
@@ -270,7 +315,6 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
                         <div class="control-input"></div>
                         <span class="isd_switch_btn" title="Switch Calendar"></span>
                         <div class="control-value like-disabled-input" style="display: none;"></div>
-                        <div class="islamic_date-conversion small bold" style="padding-left: 8px;">&nbsp;</div>
                         <p class="help-box small text-muted"></p>
                     </div>
                 </div>
@@ -320,7 +364,8 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
         if (!value) {
             return '&nbsp;';
         }
-        return this.format_for_input(value) || '&nbsp;';
+        const parts = dateParts(value, this.df.fieldtype === 'Datetime' ? TYPE_DATETIME : TYPE_DATE);
+        return parts ? displayPair(parts) : frappe.utils.escape_html(this.format_for_input(value) || '');
     }
     islamic_make_picker(){
         $(this.$ismInput).removeAttr('readonly');
@@ -371,33 +416,8 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
         this.onISMDateSelect([cdate]);
         this.$ismInput.blur();
     }
-    _printDateConversion(){
-        let value = this.get_value();
-            let dateType;
-            if(this.df.fieldtype === 'Date') {
-                dateType = TYPE_DATE;
-            } else if (this.df.fieldtype === 'Datetime') {
-                dateType = TYPE_DATETIME;
-            }
-
-            if (!value) {
-                this.$wrapper.find('.islamic_date-conversion').html('&nbsp;');
-            } else if (!this.can_write()) {
-                const selectedDate = getParsedMoment(value);
-                this.$wrapper.find('.islamic_date-conversion').html(
-                    ad2ism(selectedDate, dateType, ISM_DATE_FORMAT_USER) || '&nbsp;'
-                );
-            } else {
-                if (this.datepicker_ism) {
-                    this.$wrapper.find('.islamic_date-conversion').html(this.format_for_input(value));
-                } else {
-                    const selectedDate = getParsedMoment(value);
-
-                    this.$wrapper.find('.islamic_date-conversion').html(
-                        ad2ism(selectedDate, dateType, ISM_DATE_FORMAT_USER)
-                    );
-                }
-            }
+    _printDateConversion() {
+        paintDate(this, this.get_value());
     }
     set_formatted_input(value) {
         const spset = super.set_formatted_input(value);
@@ -410,7 +430,7 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
         if (!this.can_write()) {
             this._setReadOnlyDisplayValue();
         }
-        this._printDateConversion();
+        paintDate(this, value);
         return spset;
     }
     refresh() {
@@ -419,38 +439,10 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
             this._setReadOnlyDisplayValue();
         }
         this._printDateConversion();
-        if (!this.can_write()) {
-            this._setReadOnlyDisplayValue();
-        }
-        this._printDateConversion();
         this.$wrapper.find('.isd_switch_btn').css('display', 'block');
     }
 }
 
-
-function ReportFormatFormDate(value) {
-    frappe.datetime.str_to_user = datetime_str_to_user;
-    const formatted = frappeDateFormatter(value);
-
-    if (!formatted) { return formatted; }
-
-    const date = frappe.datetime.str_to_obj(value);
-    const ism_date_formatted = ad2ism(moment(date), TYPE_DATE, ISM_DATE_FORMAT_USER);
-
-    return formatted + '<br />' + ism_date_formatted;
-}
-
-function ReportFormatFormDatetime(value) {
-    frappe.datetime.str_to_user = datetime_str_to_user;
-    const formatted = frappeDatetimeFormatter(value);
-
-    if (!formatted) { return formatted; }
-
-    const date = frappe.datetime.str_to_obj(value);
-    const ism_date_formatted = ad2ism(moment(date), TYPE_DATETIME, ISM_DATE_FORMAT_USER);
-
-    return formatted + '<br />' + ism_date_formatted;
-}
 
 class CustomDataTable extends DataTable {
     initializeComponents() {
@@ -478,10 +470,10 @@ class CustomDataTable extends DataTable {
             var hcontent = originalgetCellContent.call(this, cell, refreshHtml);
             if(!cell.isHeader && !cell.isFilter && cell.column && cell.column.fieldtype != undefined && ['Date', 'Datetime'].includes(cell.column.fieldtype) && cell.content != undefined){
                 if(cell.column.fieldtype == 'Date'){
-                    cell.html = ReportFormatFormDate(cell.content);
+                    cell.html = FormatFormDate(cell.content);
                 }
                 if(cell.column.fieldtype == 'Datetime'){
-                    cell.html = ReportFormatFormDatetime(cell.content);
+                    cell.html = FormatFormDatetime(cell.content);
                 }
                 hcontent = originalgetCellContent.call(this, cell, refreshHtml); 
             }
