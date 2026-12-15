@@ -72,6 +72,16 @@ const FormatFormDatetime = dualFormatter(frappeDatetimeFormatter, TYPE_DATETIME)
 frappe.form.formatters.Date = FormatFormDate;
 frappe.form.formatters.Datetime = FormatFormDatetime;
 
+// Inspect asset loading and later overrides without logging document values.
+frappe.shamsiInlineStatus = () => ({
+    version: 'inline-3',
+    css: getComputedStyle(document.documentElement).getPropertyValue('--shamsi-inline-version').trim(),
+    dateFormatter: frappe.form.formatters.Date === FormatFormDate,
+    datetimeFormatter: frappe.form.formatters.Datetime === FormatFormDatetime,
+    dateControl: frappe.ui.form.ControlDate.prototype._printDateConversion === inlineDatePaint,
+    datetimeControl: frappe.ui.form.ControlDatetime.prototype._printDateConversion === inlineDatetimePaint,
+});
+
 function rangeParts(values) {
     if (!Array.isArray(values) || values.length !== 2) return;
     const start = dateParts(values[0], TYPE_DATE);
@@ -95,7 +105,7 @@ function paintInput($input, parts) {
     }
     if (!$layer.length) {
         $host.addClass('shamsi-host');
-        $layer = $('<span class="shamsi-overlay"></span>').appendTo($host);
+        $layer = $('<span class="shamsi-overlay" hidden aria-hidden="true"></span>').appendTo($host);
     }
     $input.addClass('shamsi-covered');
     const title = parts.join(' · ');
@@ -443,6 +453,9 @@ frappe.ui.form.ControlDatetime = class CustomControlDateDate extends frappe.ui.f
     }
 }
 
+
+const inlineDatePaint = frappe.ui.form.ControlDate.prototype._printDateConversion;
+const inlineDatetimePaint = frappe.ui.form.ControlDatetime.prototype._printDateConversion;
 
 class CustomDataTable extends DataTable {
     initializeComponents() {

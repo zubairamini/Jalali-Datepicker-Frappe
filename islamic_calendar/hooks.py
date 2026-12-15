@@ -12,7 +12,7 @@ app_license = "mit"
 # include js, css files in header of desk.html
 app_include_css = [
                 "/assets/islamic_calendar/islamic_lib/jquery.calendars.picker.css",
-                "/assets/islamic_calendar/css/islamic_calendar.css",
+                "islamic_assets.bundle.css",
                 "/assets/islamic_calendar/css/jalali_calendar_override.css",
                 ]
 app_include_js = [
